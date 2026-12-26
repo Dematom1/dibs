@@ -18,10 +18,10 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	require(t, dryRun["type"] == "boolean" && dryRun["default"] == true, "dispatch must default to a dry run")
 	jobs := object(doc["jobs"])
 	gate, release := object(jobs["gate"]), object(jobs["release"])
-	require(t, release["needs"] == "gate" && release["if"] == "needs.gate.outputs.run == 'true'", "the calendar must guard the merge job")
+	require(t, release["needs"] == "gate" && release["if"] == "needs.gate.outputs.run == 'true' && (inputs.dry-run || needs.gate.outputs.pr != '')", "real attempts need a calendar slot and a candidate; previews need only the slot")
 	require(t, object(release["with"])["dry-run"] == "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}", "only manual runs can request a preview")
 	steps := list(gate["steps"])
-	if len(steps) != 1 || object(steps[0])["id"] != "calendar" || object(gate["outputs"])["run"] != "${{ steps.calendar.outputs.run }}" {
+	if len(steps) == 0 || object(steps[0])["id"] != "calendar" || object(gate["outputs"])["run"] != "${{ steps.calendar.outputs.run }}" {
 		t.Fatal("missing calendar output")
 	}
 	// Keep the workflow's date format and UTC selection on both BSD and GNU date.
@@ -50,21 +50,56 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	}
 }
 
-func TestReleaseLeftOpenFailsRun(t *testing.T) {
-	// Issue #82: the reusable job can succeed without merging a blocked release.
-	verify := object(object(workflow(t, "weekly-release")["jobs"])["verify"])
-	require(t, verify["needs"] == "release" && verify["if"] == "github.event_name == 'schedule' || !inputs.dry-run", "verify real attempts, not previews")
-	scripts := runs(verify)
-	if len(scripts) != 1 {
-		t.Fatal("missing release verification")
+func TestReleaseCandidate(t *testing.T) {
+	// Issue #82: a mismatched release identity must not look like an empty month.
+	gate := object(object(workflow(t, "weekly-release")["jobs"])["gate"])
+	steps := list(gate["steps"])
+	if len(steps) < 2 || object(steps[1])["id"] != "candidate" || object(gate["outputs"])["pr"] != "${{ steps.candidate.outputs.pr }}" {
+		t.Fatal("missing candidate output")
 	}
-	const release = "https://github.com/Dematom1/dibs/pull/46"
-	for _, pending := range []string{"", release} {
-		cmd := exec.Command("bash", "--noprofile", "--norc", "-ec", `gh() { echo "$PENDING"; }`+"\n"+scripts[0])
-		cmd.Env = []string{"GITHUB_REPOSITORY=Dematom1/dibs", "RELEASE_AUTHOR=dematom1-oss-release[bot]", "PENDING=" + pending}
+	step := object(steps[1])
+	require(t, step["if"] == "steps.calendar.outputs.run == 'true' && !inputs.dry-run", "select only for a real merge attempt")
+	const bot = "dematom1-oss-release[bot]"
+	const release = "46\tfalse\tBot\t" + bot + "\tDematom1/dibs\trelease-please--branches--main--components--dibs\tchore(main): release 0.2.4"
+	const next = "74\tfalse\tBot\t" + bot + "\tDematom1/dibs\trelease-please--branches--main--components--dibs\tchore(main): release 0.2.7"
+	for _, tc := range []struct{ name, rows, login, want string }{
+		{"empty month", "", bot, "pr="},
+		{"release", release, bot, "pr=46"},
+		{"draft", strings.Replace(release, "false", "true", 1), bot, "pr="},
+		{"other title", strings.Replace(release, "chore(main): release 0.2.4", "ci: bump oss-workflows pin", 1), bot, "pr="},
+		{"stale login", release, "github-actions[bot]", "::error::Release PR #46"},
+		{"ambiguous", release + "\n" + next, bot, "::error::More than one"},
+	} {
+		cmd := exec.Command("bash", "--noprofile", "--norc", "-ec", `gh() { printf '%s' "$ROWS"; }`+"\n"+step["run"].(string))
+		cmd.Env = []string{"GITHUB_REPOSITORY=Dematom1/dibs", "GITHUB_OUTPUT=/dev/stdout", "RELEASE_AUTHOR=" + tc.login, "ROWS=" + tc.rows}
 		log, err := cmd.CombinedOutput()
-		if pending == "" && err != nil || pending != "" && (err == nil || !strings.Contains(string(log), pending)) {
-			t.Fatalf("pending %q: %v, output %s", pending, err, log)
+		if strings.HasPrefix(tc.want, "::error::") {
+			if err == nil || !strings.Contains(string(log), tc.want) {
+				t.Errorf("%s: want failure with %q, got %v: %s", tc.name, tc.want, err, log)
+			}
+		} else if err != nil || strings.TrimSpace(string(log)) != tc.want {
+			t.Errorf("%s: want %q, got %v: %s", tc.name, tc.want, err, log)
+		}
+	}
+}
+
+func TestReleaseLeftOpenFailsRun(t *testing.T) {
+	// Issue #82: the shared job can succeed without merging. A later release PR must not affect this verdict.
+	verify := object(object(workflow(t, "weekly-release")["jobs"])["verify"])
+	needs := list(verify["needs"])
+	require(t, len(needs) == 2 && needs[0] == "gate" && needs[1] == "release" && verify["if"] == "needs.gate.outputs.pr != ''", "verify the recorded candidate after the merge job")
+	step := object(list(verify["steps"])[0])
+	require(t, object(step["env"])["PR"] == "${{ needs.gate.outputs.pr }}", "verify the same PR, not the next one")
+	const lookup = `gh() {
+		[[ $* == 'api repos/Dematom1/dibs/pulls/46 --jq .merged' ]] || return 2
+		echo "$MERGED"
+	}`
+	for _, merged := range []string{"false", "true"} {
+		cmd := exec.Command("bash", "--noprofile", "--norc", "-ec", lookup+"\n"+step["run"].(string))
+		cmd.Env = []string{"GITHUB_REPOSITORY=Dematom1/dibs", "PR=46", "MERGED=" + merged}
+		log, err := cmd.CombinedOutput()
+		if merged == "true" && err != nil || merged == "false" && (err == nil || !strings.Contains(string(log), "#46")) {
+			t.Fatalf("merged=%s: %v, output %s", merged, err, log)
 		}
 	}
 }
