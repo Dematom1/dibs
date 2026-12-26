@@ -12,9 +12,11 @@ import (
 	ownerpkg "github.com/Dematom1/dibs/internal/owner"
 )
 
-// Stable public pull requests read through the real GitHub API.
+// Public pull requests read through the real GitHub API.
+// The open samples, #1884 and the draft #2260, sit in an archived repository with their head branches,
+// so nobody can close them while it stays archived; an open pull request in a live repository can close at any time.
 var (
-	openPR   = ownerpkg.Reference{Kind: "pr", ID: "github.com/octocat/hello-world#32", Identity: "MDExOlB1bGxSZXF1ZXN0MTMzMzI3OA== MDEwOlJlcG9zaXRvcnkxMjk2MjY5"}
+	openPR   = ownerpkg.Reference{Kind: "pr", ID: "github.com/github/visualstudio#1884", Identity: "MDExOlB1bGxSZXF1ZXN0MjEyMTA2MTc4 MDEwOlJlcG9zaXRvcnkzODMyNTE4Mg=="}
 	closedPR = ownerpkg.Reference{Kind: "pr", ID: "github.com/octocat/hello-world#1", Identity: "MDExOlB1bGxSZXF1ZXN0MTQwOTAw MDEwOlJlcG9zaXRvcnkxMjk2MjY5"}
 	mergedPR = ownerpkg.Reference{Kind: "pr", ID: "github.com/dematom1/dibs#28", Identity: "PR_kwDOVodKms8AAAABOPR3Lg R_kgDOVodKmg"}
 )
@@ -28,15 +30,15 @@ func TestPROwnerIntegration(t *testing.T) {
 	t.Setenv("DIBS_CONFIG", filepath.Join(dir, "absent.json"))
 	t.Setenv("DIBS_PR_OWNER", "1")
 
-	created := invoke(t, 0, "create", "--owner", "pr:https://github.com/octocat/Hello-World/pull/32", "--ttl", "1h")
+	created := invoke(t, 0, "create", "--owner", "pr:https://github.com/github/VisualStudio/pull/1884", "--ttl", "1h")
 	id := created["record"].(map[string]any)["id"].(string)
-	invoke(t, 0, "create", "--owner", "pr:octocat/Hello-World#933", "--ttl", "1h")
+	invoke(t, 0, "create", "--owner", "pr:github/VisualStudio#2260", "--ttl", "1h")
 	for _, closed := range []string{"pr:octocat/Hello-World#1", "pr:Dematom1/dibs#28"} {
 		if msg, _ := invoke(t, 2, "create", "--owner", closed, "--ttl", "1h")["error"].(string); msg == "" {
 			t.Fatalf("%s owned a new lease", closed)
 		}
 	}
-	listing := invoke(t, 0, "list", "--owner", "pr:octocat/hello-world#32")
+	listing := invoke(t, 0, "list", "--owner", "pr:github/visualstudio#1884")
 	if listing["count"] != float64(1) || listing["leases"].([]any)[0].(map[string]any)["liveness"] != "alive" {
 		t.Fatalf("open PR lease not alive: %+v", listing)
 	}
@@ -50,7 +52,7 @@ func TestPROwnerIntegration(t *testing.T) {
 		owner   ownerpkg.Reference
 		reclaim bool
 	}{
-		{ownerpkg.Reference{Kind: "pr", ID: openPR.ID, Identity: "PR_replaced MDEwOlJlcG9zaXRvcnkxMjk2MjY5"}, false},
+		{ownerpkg.Reference{Kind: "pr", ID: openPR.ID, Identity: "PR_replaced MDEwOlJlcG9zaXRvcnkzODMyNTE4Mg=="}, false},
 		{closedPR, true},
 	} {
 		s, err := openStore(context.Background(), dir)
@@ -74,7 +76,7 @@ func TestPROwnerIntegration(t *testing.T) {
 		want  ownerpkg.Liveness
 	}{
 		{openPR, ownerpkg.Alive}, {closedPR, ownerpkg.Dead}, {mergedPR, ownerpkg.Dead},
-		{ownerpkg.Reference{Kind: "pr", ID: "github.com/octocat/hello-world#999999999", Identity: openPR.Identity}, ownerpkg.Unknown},
+		{ownerpkg.Reference{Kind: "pr", ID: "github.com/github/visualstudio#999999999", Identity: openPR.Identity}, ownerpkg.Unknown},
 	} {
 		if got := registry.Check(context.Background(), tc.owner, time.Now()).Liveness; got != tc.want {
 			t.Fatalf("%s = %s, want %s", tc.owner.ID, got, tc.want)
