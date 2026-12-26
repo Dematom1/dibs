@@ -252,7 +252,7 @@ func TestFormalWorkflowInstallsJustBeforeUse(t *testing.T) {
 	require(t, setup >= 0 && invocation > setup, "formal workflow must install just before invoking its recipe")
 }
 
-func TestNoMistakesRequiredWorkflow(t *testing.T) {
+func TestContributionWorkflowRunsForEveryPullRequestChange(t *testing.T) {
 	doc, _ := contribution(t)
 	pullRequest := object(object(doc["on"])["pull_request"])
 	wantEvents := map[any]bool{"opened": true, "edited": true, "synchronize": true, "reopened": true, "ready_for_review": true}
@@ -260,12 +260,12 @@ func TestNoMistakesRequiredWorkflow(t *testing.T) {
 	for _, event := range list(pullRequest["types"]) {
 		gotEvents[event] = true
 	}
-	require(t, len(gotEvents) == len(wantEvents), "attestation must use the complete required PR event set")
+	require(t, len(gotEvents) == len(wantEvents), "contribution checks must use the complete required PR event set")
 	for event := range wantEvents {
-		require(t, gotEvents[event], "attestation missing PR event: "+event.(string))
+		require(t, gotEvents[event], "contribution checks missing PR event: "+event.(string))
 	}
-	require(t, pullRequest["paths"] == nil && pullRequest["paths-ignore"] == nil, "attestation must run for every PR path")
+	require(t, pullRequest["paths"] == nil && pullRequest["paths-ignore"] == nil, "contribution checks must run for every PR path")
 	concurrency := object(doc["concurrency"])
 	wantGroup := "contribution-${{ github.event.pull_request.number }}-${{ (github.event.action == 'opened' || github.event.action == 'edited') && github.run_id || 'head-change' }}"
-	require(t, concurrency["group"] == wantGroup, "body-bearing events must retain their individual attestation runs")
+	require(t, concurrency["group"] == wantGroup, "body-bearing events must keep their own contribution runs")
 }

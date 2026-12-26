@@ -17,9 +17,9 @@ State the effect on the existing project contract in the issue and pull request:
 - `new-default` changes default behavior or the existing contract. It requires an explicit maintainer decision before merge.
 - `cannot-tell` means the evidence is insufficient. It does not authorize a merge.
 
-## Raise the pull request through no-mistakes
+## Raise the pull request
 
-Human-authored pull requests, including the maintainer's, must use [no-mistakes](https://github.com/kunchenguid/no-mistakes). Install its current release.
+You may open pull requests directly or with [no-mistakes](https://github.com/kunchenguid/no-mistakes), which validates the commits and opens the pull request for you. No-mistakes is optional; no check requires it. If you use it, install its current release and follow these steps:
 
 1. Fork dibs and clone the parent repository, so `origin` points to `git@github.com:Dematom1/dibs.git`.
 2. Create a feature branch and make the change.
@@ -29,9 +29,9 @@ Human-authored pull requests, including the maintainer's, must use [no-mistakes]
 
 Use a conventional commit PR title, such as `fix: preserve lease ownership` or `docs: clarify job limits`. The shared title check accepts `feat`, `fix`, `chore`, `ci`, `docs`, `refactor`, `test`, `perf`, `build`, and `revert`, with an optional scope and breaking-change marker.
 
-Keep the generated Pipeline, Intent, and evidence sections intact when you edit the PR body. Add the accepted issue or tiny-documentation exception, contract effect, commands and results, and anything you could not test.
+Add the accepted issue or tiny-documentation exception, contract effect, commands and results, and anything you could not test. If no-mistakes generated Pipeline, Intent, or evidence sections in the PR body, keep them as they are.
 
-The no-mistakes check verifies an attestation bound to the current head, including review, test, and document completion. Only verified release App PRs and Dependabot are exempt under the shared policy. Renovate is not exempt. Its updates need no-mistakes validation before merge, and automatic dependency merging is disabled until shared Go dependency verification is available.
+Automatic dependency merging is disabled until shared Go dependency verification is available.
 
 ## Run local checks
 
@@ -56,11 +56,11 @@ The SSH integration requires Docker, OpenSSH tools, and Go. The adapter integrat
 
 ## Review and CI
 
-The shared contribution checks read live PR metadata without executing contributed code. They check the title, no-mistakes attestation, release PR identity, and generated files. Do not hand-edit `CHANGELOG.md` or `.release-please-manifest.json`; release-please owns them after bootstrap.
+The shared contribution checks read live PR metadata without executing contributed code. They check the title, release PR identity, and generated files. Do not hand-edit `CHANGELOG.md` or `.release-please-manifest.json`; release-please owns them after bootstrap.
 
 The `main-required-ci` job requires the formatting, vet, dependency, vulnerability, cross-build, Ubuntu and macOS race-test, and real integration jobs to pass. Fork workflow runs may require GitHub's maintainer approval. There is no separate `full-ci` label gate in dibs.
 
-CodeRabbit reviews are advisory. The maintainer decides which findings need action. Address the completed review for the current head together, check affected callers, rerun relevant tests, and send the repair through no-mistakes. If you disagree, explain why with evidence.
+CodeRabbit reviews are advisory. The maintainer decides which findings need action. Address the completed review for the current head together, check affected callers, rerun relevant tests, and push the repair to the pull request. If you disagree, explain why with evidence.
 
 ## Leave the merge to the maintainer
 
