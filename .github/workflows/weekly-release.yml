@@ -1,8 +1,9 @@
-name: Weekly release merge
+name: Monthly release merge
 
 on:
   schedule:
-    - cron: "7 8 * * 1" # Monday 08:07 UTC; avoid the top-of-hour scheduling peak.
+    # Cron combines restricted days of the month and weekdays with OR, not AND.
+    - cron: "0 8 * * 1"
   workflow_dispatch:
     inputs:
       dry-run:
@@ -17,10 +18,78 @@ permissions:
   statuses: read
 
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.calendar.outputs.run }}
+      pr: ${{ steps.candidate.outputs.pr }}
+    steps:
+      - id: calendar
+        shell: bash
+        run: |
+          today=$(date -u +%u-%d)
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch || $today == 1-0[1-7] ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      # Record the candidate before merging: release-please can open the next
+      # PR before verification. The shared job still authenticates the App.
+      - id: candidate
+        if: steps.calendar.outputs.run == 'true' && !inputs.dry-run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTHOR: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+        run: |
+          prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" --jq '
+            .[] | [.number, .draft, .user.type, .user.login, .head.repo.full_name, .head.ref, .title] | @tsv')
+          candidate=
+          while IFS=$'\t' read -r number draft type author repo ref title; do
+            [[ $draft == false && $type == Bot && $repo == "$GITHUB_REPOSITORY" && $ref == release-please--* ]] || continue
+            [[ $title == 'chore(main): release' || $title == 'chore(main): release'[[:space:]]* ]] || continue
+            if [[ $author != "$RELEASE_AUTHOR" ]]; then
+              echo "::error::Release PR #$number does not match RELEASE_APP_BOT_LOGIN."
+              exit 1
+            fi
+            if [[ -n $candidate ]]; then
+              echo '::error::More than one release PR is open.'
+              exit 1
+            fi
+            candidate=$number
+          done <<< "$prs"
+          echo "pr=$candidate" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && (inputs.dry-run || needs.gate.outputs.pr != '')
+    # Keep the newest run per check even when GitHub returns superseded failures (#46).
     uses: Dematom1/oss-workflows/.github/workflows/merge-release.yml@f8cda90ccbb5df60cffcd69827296bc94f76a5f8
     with:
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+  verify:
+    needs: [gate, release]
+    if: needs.gate.outputs.pr != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      # The shared job reports a blocked PR without failing the run.
+      - name: Require the selected release to have merged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.gate.outputs.pr }}
+        run: |
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .merged)
+          if [[ $merged != true ]]; then
+            echo "::error::Release PR #$PR did not merge. See the release job for the reason."
+            exit 1
+          fi
