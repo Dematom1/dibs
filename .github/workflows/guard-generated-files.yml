@@ -1,6 +1,6 @@
 name: Contribution
 
-# Shared metadata-only guard also supplies PR title and no-mistakes-required
+# Shared metadata-only guard also supplies the PR title and generated-file
 # checks. Keep one caller rather than duplicate the shared policy jobs.
 # PR title/body edits rerun all checks against live data.
 on:
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   contribution:
     name: contribution
-    uses: Dematom1/oss-workflows/.github/workflows/contribution-checks.yml@f8cda90ccbb5df60cffcd69827296bc94f76a5f8
+    uses: Dematom1/oss-workflows/.github/workflows/contribution-checks.yml@eb7b1a42b35c4a63b3f1e8037c51893abf49d9f7
     with:
       # Operations owns this variable. Empty means no release exemption.
       release-bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}

@@ -1,5 +1,5 @@
 <!--
-Raise this pull request through no-mistakes (see CONTRIBUTING.md). Keep its generated Pipeline, Intent, and evidence sections intact; the attestation check reads them. Do not paste model transcripts or secrets.
+Do not paste model transcripts or secrets.
 -->
 
 ## Accepted issue

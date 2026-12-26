@@ -76,7 +76,6 @@ checks, all four release-target cross-builds, and real demo and adapter
 integrations. It installs pinned, checksum-verified kind and k3d binaries.
 Missing adapter prerequisites fail rather than skip.
 The shared contribution workflow provides `contribution / PR title`,
-`contribution / PR must be raised via no-mistakes`,
 `contribution / Release PR identity`, and
 `contribution / Generated files must not be hand-edited`. The Go validation
 job is named `main-required-ci`. Required-check policy is managed separately.
