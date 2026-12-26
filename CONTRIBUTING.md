@@ -66,7 +66,11 @@ CodeRabbit reviews are advisory. The maintainer decides which findings need acti
 
 A contributor does not have standing authority to merge, close issues, or authorize CI. Merge requires accepted scope, green required checks on the current head, resolved review conversations, and an explicit decision for a `new-default` change.
 
-Releases are separate. release-please uses conventional commits on `main` to maintain a Go release PR. To reconcile release history without editing generated files, put `Release-As: <version>` on its own final line in the PR body; the squash commit message preserves it for release-please. A weekly workflow can merge only the verified release App's green release PR, subject to repository policy. The release workflow uses the same App identity, creates a draft, and uploads all four GoReleaser archives and checksums before publishing a release marked Latest ([#29](https://github.com/Dematom1/dibs/issues/29)). macOS Developer ID signing is disabled pending credentials and an identity decision. No npm publishing is involved.
+Releases are separate. release-please uses conventional commits on `main` to maintain a Go release PR. To reconcile release history without editing generated files, put `Release-As: <version>` on its own final line in the PR body; the squash commit message preserves it for release-please.
+
+The scheduled merge job runs on the first Monday of each month (UTC). Only the verified release App's green release PR can merge, subject to repository policy. The run succeeds if there is nothing to release. It fails if a matching release PR stays open after a merge attempt. Dispatch `weekly-release.yml` manually from `main` on any day to check eligibility. Dry run is on by default; turn it off only to request a merge.
+
+The release workflow uses the same App identity, creates a draft, and uploads all four GoReleaser archives and checksums before publishing a release marked Latest ([#29](https://github.com/Dematom1/dibs/issues/29)). macOS Developer ID signing is disabled pending credentials and an identity decision. No npm publishing is involved.
 
 ## License
 

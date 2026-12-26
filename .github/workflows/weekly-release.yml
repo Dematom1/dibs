@@ -1,8 +1,9 @@
-name: Weekly release merge
+name: Monthly release merge
 
 on:
   schedule:
-    - cron: "7 8 * * 1" # Monday 08:07 UTC; avoid the top-of-hour scheduling peak.
+    # Cron combines restricted days of the month and weekdays with OR, not AND.
+    - cron: "0 8 * * 1"
   workflow_dispatch:
     inputs:
       dry-run:
@@ -17,10 +18,54 @@ permissions:
   statuses: read
 
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      run: ${{ steps.calendar.outputs.run }}
+    steps:
+      - id: calendar
+        shell: bash
+        run: |
+          today=$(date -u +%u-%d)
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch || $today == 1-0[1-7] ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    # Keep the newest run per check even when GitHub returns superseded failures (#46).
     uses: Dematom1/oss-workflows/.github/workflows/merge-release.yml@f8cda90ccbb5df60cffcd69827296bc94f76a5f8
     with:
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+  verify:
+    needs: release
+    if: github.event_name == 'schedule' || !inputs.dry-run
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      # The shared workflow reports a blocked PR without failing. Only a real
+      # merge attempt should leave no matching release PR open.
+      - name: Check for an unmerged release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTHOR: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+        run: |
+          : "${RELEASE_AUTHOR:?Configure RELEASE_APP_BOT_LOGIN}"
+          pending=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" --jq '
+            .[] | select(.draft == false and .user.type == "Bot" and .user.login == env.RELEASE_AUTHOR and
+              .head.repo.full_name == env.GITHUB_REPOSITORY and (.head.ref | startswith("release-please--")) and
+              (.title | test("^chore\\(main\\): release(\\s|$)"))) | .html_url')
+          if [[ -n $pending ]]; then
+            echo "::error::Release still open: $pending. See the release job for the reason."
+            exit 1
+          fi
