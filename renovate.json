@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>Dematom1/oss-workflows//renovate/axi#f8cda90ccbb5df60cffcd69827296bc94f76a5f8"],
   "enabledManagers": ["gomod"],
+  "mode": "full",
   "automerge": false,
   "packageRules": [
     {
