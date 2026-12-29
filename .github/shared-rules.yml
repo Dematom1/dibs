@@ -1,0 +1,5 @@
+# Settings and excuses for the Shared rules check:
+# https://github.com/Dematom1/oss-workflows/blob/main/shared-rules/README.md
+test_commands:
+  - run: just test
+    files: ["**/*_test.go"]
