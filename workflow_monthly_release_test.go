@@ -18,8 +18,7 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	require(t, dryRun["type"] == "boolean" && dryRun["default"] == true, "dispatch must default to a dry run")
 	jobs := object(doc["jobs"])
 	gate, release := object(jobs["gate"]), object(jobs["release"])
-	require(t, release["needs"] == "gate" && release["if"] == "needs.gate.outputs.run == 'true' && (inputs.dry-run || needs.gate.outputs.pr != '')", "real attempts need a calendar slot and a candidate; previews need only the slot")
-	require(t, object(release["with"])["dry-run"] == "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}", "only manual runs can request a preview")
+	require(t, release["needs"] == "gate" && object(jobs["preview"])["needs"] == "gate", "both paths wait for the calendar")
 	steps := list(gate["steps"])
 	if len(steps) == 0 || object(steps[0])["id"] != "calendar" || object(gate["outputs"])["run"] != "${{ steps.calendar.outputs.run }}" {
 		t.Fatal("missing calendar output")
@@ -40,7 +39,7 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	} {
 		out := filepath.Join(t.TempDir(), "output")
 		cmd := exec.Command("bash", "--noprofile", "--norc", "-ec", clock+object(steps[0])["run"].(string))
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TZ=UTC", "DAY=" + tc.day, "GITHUB_EVENT_NAME=" + tc.event, "GITHUB_OUTPUT=" + out}
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TZ=UTC", "DAY=" + tc.day, "GITHUB_REF=refs/heads/main", "GITHUB_EVENT_NAME=" + tc.event, "GITHUB_OUTPUT=" + out}
 		if log, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s %s: %v: %s", tc.event, tc.day, err, log)
 		}

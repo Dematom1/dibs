@@ -55,6 +55,7 @@ func TestReleaseWorkflowLifecycle(t *testing.T) {
 	jobs := object(doc["jobs"])
 	please, build, finalize := object(jobs["release-please"]), object(jobs["build-and-upload"]), object(jobs["finalize"])
 	require(t, please["outputs"] != nil && please["permissions"] != nil, "release-please must expose release metadata and write permissions")
+	require(t, please["environment"] == "trusted-main-automation", "release creation must run where the release key is")
 	var releasePleaseAction, releaseConfig, appToken bool
 	for _, raw := range list(please["steps"]) {
 		step := object(raw)

@@ -30,14 +30,19 @@ jobs:
         shell: bash
         run: |
           today=$(date -u +%u-%d)
-          if [[ $GITHUB_EVENT_NAME == workflow_dispatch || $today == 1-0[1-7] ]]; then
+          # Expressions compare strings without regard to case, so the jobs'
+          # github.ref conditions alone would admit a branch named Main.
+          if [[ $GITHUB_REF != refs/heads/main ]]; then
+            echo "Releases merge only from main, not $GITHUB_REF."
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          elif [[ $GITHUB_EVENT_NAME == workflow_dispatch || $today == 1-0[1-7] ]]; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           else
             echo 'run=false' >> "$GITHUB_OUTPUT"
           fi
 
       # Record the candidate before merging: release-please can open the next
-      # PR before verification. The shared job still authenticates the App.
+      # PR before verification. The merge job takes the App's login from its token.
       - id: candidate
         if: steps.calendar.outputs.run == 'true' && !inputs.dry-run
         shell: bash
@@ -63,16 +68,62 @@ jobs:
           done <<< "$prs"
           echo "pr=$candidate" >> "$GITHUB_OUTPUT"
 
+  # A dry run reads with the job's own read-only token: no Environment, no key.
+  preview:
+    needs: gate
+    if: >-
+      needs.gate.outputs.run == 'true' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.dry-run
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: merge-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: Dematom1/oss-workflows/.github/actions/merge-release@3f82cc568bf12f2df3d8ee0de82be187643cf966
+        with:
+          dry-run: "true"
+          release-author: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+
   release:
     needs: gate
-    if: needs.gate.outputs.run == 'true' && (inputs.dry-run || needs.gate.outputs.pr != '')
-    # Keep the newest run per check even when GitHub returns superseded failures (#46).
-    uses: Dematom1/oss-workflows/.github/workflows/merge-release.yml@f8cda90ccbb5df60cffcd69827296bc94f76a5f8
-    with:
-      dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
-    secrets:
-      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    if: >-
+      needs.gate.outputs.run == 'true' && github.ref == 'refs/heads/main' &&
+      needs.gate.outputs.pr != '' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.dry-run))
+    runs-on: ubuntu-24.04
+    # Holds the release App key and admits main only.
+    environment: trusted-main-automation
+    concurrency:
+      group: merge-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      # The token is scoped by name because a schedule event need not carry
+      # github.event.repository, and an empty list would mean every repository.
+      - id: repository
+        run: echo "name=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint release App token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        id: app
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repository.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Merge the green release PR
+        uses: Dematom1/oss-workflows/.github/actions/merge-release@3f82cc568bf12f2df3d8ee0de82be187643cf966
+        with:
+          dry-run: "false"
+          release-author: ${{ steps.app.outputs.app-slug }}[bot]
+          release-token: ${{ steps.app.outputs.token }}
+
+      - name: Report token failure
+        if: ${{ failure() && steps.app.outcome == 'failure' }}
+        run: echo 'No merge - release App token creation failed; see the token step for the exact GitHub refusal.' >> "$GITHUB_STEP_SUMMARY"
 
   verify:
     needs: [gate, release]
@@ -81,7 +132,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      # The shared job reports a blocked PR without failing the run.
+      # The merge action reports a blocked PR without failing the run.
       - name: Require the selected release to have merged
         shell: bash
         env:
