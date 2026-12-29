@@ -25,6 +25,11 @@ func TestReleaseKeyOnlyInProtectedTokenSteps(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("workflows: %v, %v", files, err)
 	}
+	// A schedule event need not carry the repository, so the merge job derives the name.
+	mints := map[string]string{
+		"release.yml/release-please": "${{ github.event.repository.name }}",
+		"weekly-release.yml/release": "${{ steps.repository.outputs.name }}",
+	}
 	minted := map[string]int{}
 	for _, file := range files {
 		name := filepath.Base(file)
@@ -50,7 +55,7 @@ func TestReleaseKeyOnlyInProtectedTokenSteps(t *testing.T) {
 					object(step["with"])["private-key"] == "${{ secrets.RELEASE_APP_PRIVATE_KEY }}" {
 					require(t, step["continue-on-error"] == nil && job["continue-on-error"] == nil, name+"/"+jobName+": a failed token must fail the job")
 					allowed++
-					requireScopedToken(t, name+"/"+jobName, job, step)
+					requireScopedToken(t, name+"/"+jobName, job, step, mints[name+"/"+jobName])
 				}
 			}
 		}
@@ -69,13 +74,11 @@ func TestReleaseKeyOnlyInProtectedTokenSteps(t *testing.T) {
 // requireScopedToken holds a mint to this repository and the two permissions a
 // release needs. With an owner and no repository, the token would cover the
 // whole installation.
-func requireScopedToken(t *testing.T, where string, job, mint map[string]any) {
+func requireScopedToken(t *testing.T, where string, job, mint map[string]any, repositories string) {
 	t.Helper()
-	with := object(mint["with"])
-	repositories := "${{ github.event.repository.name }}"
-	// A schedule event need not carry the repository, so that job derives the name.
-	if with["repositories"] != repositories {
-		repositories = "${{ steps.repository.outputs.name }}"
+	// The release work in both jobs reads steps.app.outputs.token.
+	require(t, mint["id"] == "app", where+": the consumed token must be this mint")
+	if repositories == "${{ steps.repository.outputs.name }}" {
 		var script string
 		for _, raw := range list(job["steps"]) {
 			step := object(raw)
@@ -93,6 +96,7 @@ func requireScopedToken(t *testing.T, where string, job, mint map[string]any) {
 		got, readErr := os.ReadFile(out)
 		require(t, err == nil && readErr == nil && string(got) == "name=dibs\n", where+": name this repository before minting: "+string(log))
 	}
+	with := object(mint["with"])
 	want := map[string]any{
 		"app-id": "${{ secrets.RELEASE_APP_ID }}", "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
 		"owner": "${{ github.repository_owner }}", "repositories": repositories,
