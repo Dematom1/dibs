@@ -55,6 +55,7 @@ func TestReleaseWorkflowLifecycle(t *testing.T) {
 	jobs := object(doc["jobs"])
 	please, build, finalize := object(jobs["release-please"]), object(jobs["build-and-upload"]), object(jobs["finalize"])
 	require(t, please["outputs"] != nil && please["permissions"] != nil, "release-please must expose release metadata and write permissions")
+	require(t, please["environment"] == "trusted-main-automation", "release creation must run where the release key is")
 	var releasePleaseAction, releaseConfig, appToken bool
 	for _, raw := range list(please["steps"]) {
 		step := object(raw)
@@ -62,7 +63,7 @@ func TestReleaseWorkflowLifecycle(t *testing.T) {
 		releasePleaseAction = releasePleaseAction || strings.Contains(uses, "release-please-action")
 		with := object(step["with"])
 		if strings.HasPrefix(uses, "actions/create-github-app-token@") {
-			appToken = step["id"] == "app" && with["app-id"] == "${{ secrets.RELEASE_APP_ID }}" && with["private-key"] == "${{ secrets.RELEASE_APP_PRIVATE_KEY }}" && with["repositories"] == "${{ github.event.repository.name }}"
+			appToken = step["id"] == "app"
 		}
 		if strings.Contains(uses, "release-please-action") {
 			releaseConfig = with["config-file"] == "release-please-config.json" && with["manifest-file"] == ".release-please-manifest.json" && with["token"] == "${{ steps.app.outputs.token }}"

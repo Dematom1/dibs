@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+// clock keeps the calendar step's date format and UTC selection on both BSD and GNU date.
+const clock = `date() {
+	if [[ $OSTYPE == darwin* ]]; then /bin/date -j -f %Y-%m-%d "$1" "$DAY" "$2"
+	else command date -d "$DAY" "$@"; fi
+}
+`
+
 func TestMonthlyReleaseGate(t *testing.T) {
 	// Issue #82: scheduled merges only on the first Monday; manual previews on any day.
 	doc := workflow(t, "weekly-release")
@@ -18,18 +25,11 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	require(t, dryRun["type"] == "boolean" && dryRun["default"] == true, "dispatch must default to a dry run")
 	jobs := object(doc["jobs"])
 	gate, release := object(jobs["gate"]), object(jobs["release"])
-	require(t, release["needs"] == "gate" && release["if"] == "needs.gate.outputs.run == 'true' && (inputs.dry-run || needs.gate.outputs.pr != '')", "real attempts need a calendar slot and a candidate; previews need only the slot")
-	require(t, object(release["with"])["dry-run"] == "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}", "only manual runs can request a preview")
+	require(t, release["needs"] == "gate" && object(jobs["preview"])["needs"] == "gate", "both paths wait for the calendar")
 	steps := list(gate["steps"])
 	if len(steps) == 0 || object(steps[0])["id"] != "calendar" || object(gate["outputs"])["run"] != "${{ steps.calendar.outputs.run }}" {
 		t.Fatal("missing calendar output")
 	}
-	// Keep the workflow's date format and UTC selection on both BSD and GNU date.
-	const clock = `date() {
-		if [[ $OSTYPE == darwin* ]]; then /bin/date -j -f %Y-%m-%d "$1" "$DAY" "$2"
-		else command date -d "$DAY" "$@"; fi
-	}
-	`
 	for _, tc := range []struct{ event, day, want string }{
 		{"schedule", "2026-06-01", "run=true"},
 		{"schedule", "2026-12-07", "run=true"},
@@ -40,7 +40,7 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	} {
 		out := filepath.Join(t.TempDir(), "output")
 		cmd := exec.Command("bash", "--noprofile", "--norc", "-ec", clock+object(steps[0])["run"].(string))
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TZ=UTC", "DAY=" + tc.day, "GITHUB_EVENT_NAME=" + tc.event, "GITHUB_OUTPUT=" + out}
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TZ=UTC", "DAY=" + tc.day, "GITHUB_REF=refs/heads/main", "GITHUB_EVENT_NAME=" + tc.event, "GITHUB_OUTPUT=" + out}
 		if log, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s %s: %v: %s", tc.event, tc.day, err, log)
 		}
@@ -84,7 +84,7 @@ func TestReleaseCandidate(t *testing.T) {
 }
 
 func TestReleaseLeftOpenFailsRun(t *testing.T) {
-	// Issue #82: the shared job can succeed without merging. A later release PR must not affect this verdict.
+	// Issue #82: the merge action can succeed without merging. A later release PR must not affect this verdict.
 	verify := object(object(workflow(t, "weekly-release")["jobs"])["verify"])
 	needs := list(verify["needs"])
 	require(t, len(needs) == 2 && needs[0] == "gate" && needs[1] == "release" && verify["if"] == "needs.gate.outputs.pr != ''", "verify the recorded candidate after the merge job")

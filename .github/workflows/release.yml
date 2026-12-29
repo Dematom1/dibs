@@ -14,6 +14,8 @@ concurrency:
 jobs:
   release-please:
     runs-on: ubuntu-24.04
+    # Holds the release App key and admits main only.
+    environment: trusted-main-automation
     timeout-minutes: 10
     permissions:
       contents: write
@@ -23,18 +25,10 @@ jobs:
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
     steps:
-      - name: Require release App secrets
-        env:
-          RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
-          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-        run: |
-          if [ -z "$RELEASE_APP_ID" ] || [ -z "$RELEASE_APP_PRIVATE_KEY" ]; then
-            echo "::error::Configure RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY repository secrets for the release App."
-            exit 1
-          fi
       # Preserve App-authored PRs so CI runs and shared contribution checks can
       # verify the release identity. GITHUB_TOKEN PRs cannot trigger that CI.
-      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+      - name: Mint release App token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         id: app
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
@@ -43,7 +37,8 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
-      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+      - name: Open or publish the release
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         id: release
         with:
           token: ${{ steps.app.outputs.token }}
