@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,14 +21,14 @@ const mergeAction = "Dematom1/oss-workflows/.github/actions/merge-release@3f82cc
 // The release key rule: the private key is read only by the App-token step of a
 // job bound to the main-only Environment, in a workflow no pull request can start.
 func TestReleaseKeyOnlyInProtectedTokenSteps(t *testing.T) {
-	files, err := filepath.Glob(".github/workflows/*.yml")
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob(".github/workflows/*.y*ml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("workflows: %v, %v", files, err)
 	}
 	minted := map[string]int{}
 	for _, file := range files {
-		name := strings.TrimSuffix(filepath.Base(file), ".yml")
-		doc := workflow(t, name)
+		name := filepath.Base(file)
+		doc := workflowFile(t, file)
 		data, err := json.Marshal(doc)
 		if err != nil {
 			t.Fatal(err)
@@ -48,10 +50,12 @@ func TestReleaseKeyOnlyInProtectedTokenSteps(t *testing.T) {
 					object(step["with"])["private-key"] == "${{ secrets.RELEASE_APP_PRIVATE_KEY }}" {
 					require(t, step["continue-on-error"] == nil && job["continue-on-error"] == nil, name+"/"+jobName+": a failed token must fail the job")
 					allowed++
+					requireScopedToken(t, name+"/"+jobName, job, step)
 				}
 			}
 		}
-		require(t, strings.Count(string(data), "RELEASE_APP_PRIVATE_KEY") == allowed, name+": the release key is read outside a protected token step")
+		// Actions matches secret names without regard to case.
+		require(t, strings.Count(strings.ToUpper(string(data)), "RELEASE_APP_PRIVATE_KEY") == allowed, name+": the release key is read outside a protected token step")
 		if allowed > 0 {
 			minted[name] = allowed
 			for event := range object(doc["on"]) {
@@ -59,7 +63,42 @@ func TestReleaseKeyOnlyInProtectedTokenSteps(t *testing.T) {
 			}
 		}
 	}
-	require(t, len(minted) == 2 && minted["release"] == 1 && minted["weekly-release"] == 1, "release creation and the real merge each mint one token")
+	require(t, len(minted) == 2 && minted["release.yml"] == 1 && minted["weekly-release.yml"] == 1, "release creation and the real merge each mint one token")
+}
+
+// requireScopedToken holds a mint to this repository and the two permissions a
+// release needs. With an owner and no repository, the token would cover the
+// whole installation.
+func requireScopedToken(t *testing.T, where string, job, mint map[string]any) {
+	t.Helper()
+	with := object(mint["with"])
+	repositories := "${{ github.event.repository.name }}"
+	// A schedule event need not carry the repository, so that job derives the name.
+	if with["repositories"] != repositories {
+		repositories = "${{ steps.repository.outputs.name }}"
+		var script string
+		for _, raw := range list(job["steps"]) {
+			step := object(raw)
+			if step["id"] == mint["id"] {
+				break
+			}
+			if step["id"] == "repository" {
+				script, _ = step["run"].(string)
+			}
+		}
+		out := filepath.Join(t.TempDir(), "output")
+		cmd := exec.Command("bash", "--noprofile", "--norc", "-ec", script)
+		cmd.Env = []string{"GITHUB_REPOSITORY=Dematom1/dibs", "GITHUB_OUTPUT=" + out}
+		log, err := cmd.CombinedOutput()
+		got, readErr := os.ReadFile(out)
+		require(t, err == nil && readErr == nil && string(got) == "name=dibs\n", where+": name this repository before minting: "+string(log))
+	}
+	want := map[string]any{
+		"app-id": "${{ secrets.RELEASE_APP_ID }}", "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+		"owner": "${{ github.repository_owner }}", "repositories": repositories,
+		"permission-contents": "write", "permission-pull-requests": "write",
+	}
+	require(t, reflect.DeepEqual(with, want), fmt.Sprintf("%s: token inputs %v, want %v", where, with, want))
 }
 
 // Only a real merge from main may reach the job that holds the key: on the
@@ -68,11 +107,6 @@ func TestReleaseMergeRouting(t *testing.T) {
 	jobs := object(workflow(t, "weekly-release")["jobs"])
 	steps := list(object(jobs["gate"])["steps"])
 	calendar, candidate := object(steps[0]), object(steps[1])
-	const clock = `date() {
-		if [[ $OSTYPE == darwin* ]]; then /bin/date -j -f %Y-%m-%d "$1" "$DAY" "$2"
-		else command date -d "$DAY" "$@"; fi
-	}
-	`
 	calendarRuns := map[[3]string]bool{}
 	cases := 0
 	for _, event := range []string{"schedule", "workflow_dispatch"} {

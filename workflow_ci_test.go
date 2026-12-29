@@ -12,7 +12,12 @@ import (
 
 func workflow(t *testing.T, name string) map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(".github", "workflows", name+".yml"))
+	return workflowFile(t, filepath.Join(".github", "workflows", name+".yml"))
+}
+
+func workflowFile(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +148,7 @@ func TestWorkflowActionPinsAndTrustBoundaries(t *testing.T) {
 		}
 	}
 	for _, path := range paths {
-		doc := workflow(t, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+		doc := workflowFile(t, path)
 		jobs := object(doc["jobs"])
 		for _, raw := range jobs {
 			checkUse(object(raw)["uses"])

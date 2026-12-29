@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+// clock keeps the calendar step's date format and UTC selection on both BSD and GNU date.
+const clock = `date() {
+	if [[ $OSTYPE == darwin* ]]; then /bin/date -j -f %Y-%m-%d "$1" "$DAY" "$2"
+	else command date -d "$DAY" "$@"; fi
+}
+`
+
 func TestMonthlyReleaseGate(t *testing.T) {
 	// Issue #82: scheduled merges only on the first Monday; manual previews on any day.
 	doc := workflow(t, "weekly-release")
@@ -23,12 +30,6 @@ func TestMonthlyReleaseGate(t *testing.T) {
 	if len(steps) == 0 || object(steps[0])["id"] != "calendar" || object(gate["outputs"])["run"] != "${{ steps.calendar.outputs.run }}" {
 		t.Fatal("missing calendar output")
 	}
-	// Keep the workflow's date format and UTC selection on both BSD and GNU date.
-	const clock = `date() {
-		if [[ $OSTYPE == darwin* ]]; then /bin/date -j -f %Y-%m-%d "$1" "$DAY" "$2"
-		else command date -d "$DAY" "$@"; fi
-	}
-	`
 	for _, tc := range []struct{ event, day, want string }{
 		{"schedule", "2026-06-01", "run=true"},
 		{"schedule", "2026-12-07", "run=true"},
@@ -83,7 +84,7 @@ func TestReleaseCandidate(t *testing.T) {
 }
 
 func TestReleaseLeftOpenFailsRun(t *testing.T) {
-	// Issue #82: the shared job can succeed without merging. A later release PR must not affect this verdict.
+	// Issue #82: the merge action can succeed without merging. A later release PR must not affect this verdict.
 	verify := object(object(workflow(t, "weekly-release")["jobs"])["verify"])
 	needs := list(verify["needs"])
 	require(t, len(needs) == 2 && needs[0] == "gate" && needs[1] == "release" && verify["if"] == "needs.gate.outputs.pr != ''", "verify the recorded candidate after the merge job")
